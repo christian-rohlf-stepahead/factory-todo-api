@@ -1,5 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { TaskNotFoundError } from './store.js';
+import {
+  TaskNotFoundError,
+  GroupNotFoundError,
+  InvalidGroupNameError,
+  GroupNotEmptyError,
+  GroupIsDefaultError,
+  InvalidGroupIdError,
+  MAX_GROUP_NAME_LENGTH,
+} from './store.js';
 
 const PRIORITY_RANK = { high: 0, normal: 1, low: 2 };
 
@@ -24,25 +32,33 @@ function toTask(row) {
     tags: row.tags ?? [],
   };
   if ('note' in row) task.note = row.note ?? '';
+  if ('group_id' in row) task.groupId = row.group_id ?? null;
+  if ('group_name' in row) task.groupName = row.group_name ?? null;
   return task;
+}
+
+function toGroup(row) {
+  return { id: row.id, name: row.name, isDefault: row.is_default };
 }
 
 const BASE_COLUMNS = 'id, title, completed, due, priority, tags';
 
 // Postgres-backed TaskStore. Mirrors the JSON-backed TaskStore in ./store.js
-// (load/list/create/update/setCompleted/delete), but every operation reads
-// and writes through the injected database `client` instead of an in-memory
-// array, so state lives in the database and is shared across instances.
+// (load/list/create/update/setCompleted/delete, plus the group-management
+// methods), but every operation reads and writes through the injected
+// database `client` instead of an in-memory array, so state lives in the
+// database and is shared across instances.
 export class TaskStore {
   constructor(client) {
     this.client = client;
     this.hasNote = false;
+    this.hasGroupId = false;
   }
 
-  // Probes whether migrate() has added the `note` column yet, so the
-  // store can keep working against a database (or test double) where it
-  // hasn't: production always runs migrate() before serving traffic, so
-  // this only matters for code exercising the store in isolation.
+  // Probes whether migrate() has added the `note`/`group_id` columns yet, so
+  // the store can keep working against a database (or test double) where it
+  // hasn't: production always runs migrate() before serving traffic, so this
+  // only matters for code exercising the store in isolation.
   async load() {
     try {
       await this.client.query('SELECT note FROM tasks LIMIT 1');
@@ -50,13 +66,22 @@ export class TaskStore {
     } catch {
       this.hasNote = false;
     }
+    try {
+      await this.client.query('SELECT group_id FROM tasks LIMIT 1');
+      this.hasGroupId = true;
+    } catch {
+      this.hasGroupId = false;
+    }
   }
 
   #columns() {
-    return this.hasNote ? `${BASE_COLUMNS}, note` : BASE_COLUMNS;
+    let columns = BASE_COLUMNS;
+    if (this.hasNote) columns += ', note';
+    if (this.hasGroupId) columns += ', group_id, group_name';
+    return columns;
   }
 
-  async list({ overdue, tag, sort } = {}) {
+  async list({ overdue, tag, sort, group } = {}) {
     const { rows } = await this.client.query(
       `SELECT ${this.#columns()} FROM tasks ORDER BY seq ASC`,
     );
@@ -68,6 +93,9 @@ export class TaskStore {
     }
     if (tag !== undefined) {
       tasks = tasks.filter((task) => task.tags.includes(tag));
+    }
+    if (group !== undefined) {
+      tasks = tasks.filter((task) => task.groupId === group);
     }
     if (sort === 'priority') {
       tasks = [...tasks].sort((a, b) => {
@@ -81,20 +109,41 @@ export class TaskStore {
     return tasks;
   }
 
-  async create(title, due = null, priority = 'normal', tags = [], note = '') {
+  async #findGroupForTask(groupId) {
+    const { rows } = await this.client.query('SELECT id, name FROM groups WHERE id = $1', [groupId]);
+    if (rows.length === 0) throw new InvalidGroupIdError(groupId);
+    return rows[0];
+  }
+
+  async #resolveGroupForTask(groupId) {
+    if (groupId === undefined || groupId === null) {
+      const { rows } = await this.client.query('SELECT id, name FROM groups WHERE is_default = $1', [true]);
+      return rows[0];
+    }
+    return this.#findGroupForTask(groupId);
+  }
+
+  async create(title, due = null, priority = 'normal', tags = [], note = '', groupId = undefined) {
     const task = { id: randomUUID(), title, completed: false, due, priority, tags: dedupeTags(tags) };
+
+    const columns = ['id', 'title', 'completed', 'due', 'priority', 'tags'];
+    const values = [task.id, task.title, task.completed, task.due, task.priority, task.tags];
+
     if (this.hasNote) {
       task.note = note;
-      await this.client.query(
-        'INSERT INTO tasks (id, title, completed, due, priority, tags, note) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-        [task.id, task.title, task.completed, task.due, task.priority, task.tags, note],
-      );
-    } else {
-      await this.client.query(
-        'INSERT INTO tasks (id, title, completed, due, priority, tags) VALUES ($1, $2, $3, $4, $5, $6)',
-        [task.id, task.title, task.completed, task.due, task.priority, task.tags],
-      );
+      columns.push('note');
+      values.push(note);
     }
+    if (this.hasGroupId) {
+      const group = await this.#resolveGroupForTask(groupId);
+      task.groupId = group.id;
+      task.groupName = group.name;
+      columns.push('group_id', 'group_name');
+      values.push(group.id, group.name);
+    }
+
+    const placeholders = values.map((_, i) => `$${i + 1}`).join(', ');
+    await this.client.query(`INSERT INTO tasks (${columns.join(', ')}) VALUES (${placeholders})`, values);
     return { ...task };
   }
 
@@ -111,30 +160,98 @@ export class TaskStore {
     return this.update(id, { completed });
   }
 
-  async update(id, { completed, due, priority, tags, note } = {}) {
+  async update(id, { completed, due, priority, tags, note, groupId } = {}) {
     const task = await this.#find(id);
+
+    let resolvedGroup;
+    if (groupId !== undefined && this.hasGroupId) {
+      resolvedGroup = await this.#findGroupForTask(groupId);
+    }
+
     if (completed !== undefined) task.completed = completed;
     if (due !== undefined) task.due = due;
     if (priority !== undefined) task.priority = priority;
     if (tags !== undefined) task.tags = dedupeTags(tags);
     if (note !== undefined && this.hasNote) task.note = note;
-
-    if (this.hasNote) {
-      await this.client.query(
-        'UPDATE tasks SET title = $2, completed = $3, due = $4, priority = $5, tags = $6, note = $7 WHERE id = $1',
-        [task.id, task.title, task.completed, task.due, task.priority, task.tags, task.note],
-      );
-    } else {
-      await this.client.query(
-        'UPDATE tasks SET title = $2, completed = $3, due = $4, priority = $5, tags = $6 WHERE id = $1',
-        [task.id, task.title, task.completed, task.due, task.priority, task.tags],
-      );
+    if (resolvedGroup) {
+      task.groupId = resolvedGroup.id;
+      task.groupName = resolvedGroup.name;
     }
+
+    const columns = ['title', 'completed', 'due', 'priority', 'tags'];
+    const values = [task.id, task.title, task.completed, task.due, task.priority, task.tags];
+    if (this.hasNote) {
+      columns.push('note');
+      values.push(task.note);
+    }
+    if (this.hasGroupId) {
+      columns.push('group_id', 'group_name');
+      values.push(task.groupId, task.groupName);
+    }
+
+    const setClause = columns.map((col, i) => `${col} = $${i + 2}`).join(', ');
+    await this.client.query(`UPDATE tasks SET ${setClause} WHERE id = $1`, values);
     return { ...task };
   }
 
   async delete(id) {
     await this.#find(id);
     await this.client.query('DELETE FROM tasks WHERE id = $1', [id]);
+  }
+
+  async listGroups() {
+    const { rows } = await this.client.query('SELECT id, name, is_default FROM groups ORDER BY seq ASC');
+    return rows.map(toGroup);
+  }
+
+  async #validateGroupName(name, { excludeId } = {}) {
+    const trimmed = typeof name === 'string' ? name.trim() : '';
+    if (!trimmed) throw new InvalidGroupNameError('A non-empty "name" is required.');
+    if (trimmed.length > MAX_GROUP_NAME_LENGTH) {
+      throw new InvalidGroupNameError(`"name" must be at most ${MAX_GROUP_NAME_LENGTH} characters.`);
+    }
+    const { rows } = await this.client.query('SELECT id FROM groups WHERE name = $1', [trimmed]);
+    if (rows.some((r) => r.id !== excludeId)) {
+      throw new InvalidGroupNameError(`A group named "${trimmed}" already exists.`);
+    }
+    return trimmed;
+  }
+
+  async createGroup(name) {
+    const trimmed = await this.#validateGroupName(name);
+    const id = randomUUID();
+    await this.client.query('INSERT INTO groups (id, name, is_default) VALUES ($1, $2, $3)', [id, trimmed, false]);
+    return { id, name: trimmed, isDefault: false };
+  }
+
+  async #findGroupRow(id) {
+    const { rows } = await this.client.query('SELECT id, name, is_default FROM groups WHERE id = $1', [id]);
+    if (rows.length === 0) throw new GroupNotFoundError(id);
+    return rows[0];
+  }
+
+  async updateGroup(id, { name, isDefault } = {}) {
+    const group = await this.#findGroupRow(id);
+    let newName = group.name;
+    if (name !== undefined) {
+      newName = await this.#validateGroupName(name, { excludeId: id });
+      await this.client.query('UPDATE groups SET name = $2 WHERE id = $1', [id, newName]);
+      await this.client.query('UPDATE tasks SET group_name = $2 WHERE group_id = $1', [id, newName]);
+    }
+    let newIsDefault = group.is_default;
+    if (isDefault === true) {
+      await this.client.query('UPDATE groups SET is_default = $1', [false]);
+      await this.client.query('UPDATE groups SET is_default = $2 WHERE id = $1', [id, true]);
+      newIsDefault = true;
+    }
+    return { id, name: newName, isDefault: newIsDefault };
+  }
+
+  async deleteGroup(id) {
+    const group = await this.#findGroupRow(id);
+    const { rows: assignedTasks } = await this.client.query('SELECT id FROM tasks WHERE group_id = $1 LIMIT 1', [id]);
+    if (assignedTasks.length > 0) throw new GroupNotEmptyError(id);
+    if (group.is_default) throw new GroupIsDefaultError(id);
+    await this.client.query('DELETE FROM groups WHERE id = $1', [id]);
   }
 }

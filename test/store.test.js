@@ -60,7 +60,10 @@ test('lists all tasks with id, title, completion status and due date', async () 
   const tasks = store.list();
 
   assert.equal(tasks.length, 2);
-  assert.deepEqual(Object.keys(tasks[0]).sort(), ['completed', 'due', 'id', 'note', 'priority', 'tags', 'title']);
+  assert.deepEqual(
+    Object.keys(tasks[0]).sort(),
+    ['completed', 'due', 'groupId', 'groupName', 'id', 'note', 'priority', 'tags', 'title'],
+  );
 });
 
 test('creates a task with a default tags of an empty array', async () => {
@@ -351,7 +354,17 @@ test('persists tasks to the JSON file so they survive a restart', async () => {
   const second = new TaskStore(dbPath);
   await second.load();
   assert.deepEqual(second.list(), [
-    { id: task.id, title: 'Buy milk', completed: true, due: null, priority: 'normal', tags: [], note: '' },
+    {
+      id: task.id,
+      title: 'Buy milk',
+      completed: true,
+      due: null,
+      priority: 'normal',
+      tags: [],
+      note: '',
+      groupId: task.groupId,
+      groupName: task.groupName,
+    },
   ]);
 });
 
@@ -361,10 +374,22 @@ test('loads pre-existing tasks written before due dates existed, defaulting due 
 
   const store = new TaskStore(dbPath);
   await store.load();
+  const reference = await store.create('Reference task');
 
-  assert.deepEqual(store.list(), [
-    { id: 'legacy-1', title: 'Buy milk', completed: false, due: null, priority: 'normal', tags: [], note: '' },
-  ]);
+  const legacy = store.list().find((t) => t.id === 'legacy-1');
+  assert.equal(legacy.title, 'Buy milk');
+  assert.equal(legacy.completed, false);
+  assert.equal(legacy.due, null);
+  assert.equal(legacy.priority, 'normal');
+  assert.deepEqual(legacy.tags, []);
+  assert.equal(legacy.note, '');
+  assert.ok(legacy.groupId, 'expected a legacy task missing groupId to backfill to a group');
+  assert.equal(
+    legacy.groupId,
+    reference.groupId,
+    'expected a legacy task missing groupId to backfill to the current default group',
+  );
+  assert.equal(legacy.groupName, reference.groupName);
 });
 
 test('loads pre-existing tasks written before priorities existed, defaulting priority to normal', async () => {
@@ -376,10 +401,22 @@ test('loads pre-existing tasks written before priorities existed, defaulting pri
 
   const store = new TaskStore(dbPath);
   await store.load();
+  const reference = await store.create('Reference task');
 
-  assert.deepEqual(store.list(), [
-    { id: 'legacy-1', title: 'Buy milk', completed: false, due: null, priority: 'normal', tags: [], note: '' },
-  ]);
+  const legacy = store.list().find((t) => t.id === 'legacy-1');
+  assert.equal(legacy.title, 'Buy milk');
+  assert.equal(legacy.completed, false);
+  assert.equal(legacy.due, null);
+  assert.equal(legacy.priority, 'normal');
+  assert.deepEqual(legacy.tags, []);
+  assert.equal(legacy.note, '');
+  assert.ok(legacy.groupId, 'expected a legacy task missing groupId to backfill to a group');
+  assert.equal(
+    legacy.groupId,
+    reference.groupId,
+    'expected a legacy task missing groupId to backfill to the current default group',
+  );
+  assert.equal(legacy.groupName, reference.groupName);
 });
 
 test('loads pre-existing tasks written before tags existed, defaulting tags to an empty array', async () => {
@@ -393,10 +430,22 @@ test('loads pre-existing tasks written before tags existed, defaulting tags to a
 
   const store = new TaskStore(dbPath);
   await store.load();
+  const reference = await store.create('Reference task');
 
-  assert.deepEqual(store.list(), [
-    { id: 'legacy-1', title: 'Buy milk', completed: false, due: null, priority: 'normal', tags: [], note: '' },
-  ]);
+  const legacy = store.list().find((t) => t.id === 'legacy-1');
+  assert.equal(legacy.title, 'Buy milk');
+  assert.equal(legacy.completed, false);
+  assert.equal(legacy.due, null);
+  assert.equal(legacy.priority, 'normal');
+  assert.deepEqual(legacy.tags, []);
+  assert.equal(legacy.note, '');
+  assert.ok(legacy.groupId, 'expected a legacy task missing groupId to backfill to a group');
+  assert.equal(
+    legacy.groupId,
+    reference.groupId,
+    'expected a legacy task missing groupId to backfill to the current default group',
+  );
+  assert.equal(legacy.groupName, reference.groupName);
 });
 
 test('AC1: isValidSort accepts "due" in addition to "priority"', () => {
@@ -520,10 +569,22 @@ test('AC7: loads pre-existing tasks written before notes existed, defaulting not
 
   const store = new TaskStore(dbPath);
   await store.load();
+  const reference = await store.create('Reference task');
 
-  assert.deepEqual(store.list(), [
-    { id: 'legacy-1', title: 'Buy milk', completed: false, due: null, priority: 'normal', tags: [], note: '' },
-  ]);
+  const legacy = store.list().find((t) => t.id === 'legacy-1');
+  assert.equal(legacy.title, 'Buy milk');
+  assert.equal(legacy.completed, false);
+  assert.equal(legacy.due, null);
+  assert.equal(legacy.priority, 'normal');
+  assert.deepEqual(legacy.tags, []);
+  assert.equal(legacy.note, '');
+  assert.ok(legacy.groupId, 'expected a legacy task missing groupId to backfill to a group');
+  assert.equal(
+    legacy.groupId,
+    reference.groupId,
+    'expected a legacy task missing groupId to backfill to the current default group',
+  );
+  assert.equal(legacy.groupName, reference.groupName);
 });
 
 test('AC8: persists a note to the JSON file so it survives a restart', async () => {
