@@ -3,6 +3,11 @@ import { stringify } from 'csv-stringify/sync';
 import {
   TaskStore,
   TaskNotFoundError,
+  GroupNotFoundError,
+  InvalidGroupNameError,
+  GroupNotEmptyError,
+  GroupIsDefaultError,
+  InvalidGroupIdError,
   isValidDueDate,
   isValidPriority,
   isValidTags,
@@ -58,6 +63,42 @@ export async function createServer({ dbPath, client } = {}) {
         return;
       }
 
+      if (segments[0] === 'groups') {
+        if (segments.length === 1 && req.method === 'GET') {
+          sendJson(res, 200, await store.listGroups());
+          return;
+        }
+
+        if (segments.length === 1 && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const group = await store.createGroup(body.name);
+          sendJson(res, 201, group);
+          return;
+        }
+
+        if (segments.length === 2 && req.method === 'PATCH') {
+          const id = segments[1];
+          const body = await readJsonBody(req);
+          const patch = {};
+          if ('name' in body) patch.name = body.name;
+          if ('isDefault' in body) patch.isDefault = body.isDefault;
+          const group = await store.updateGroup(id, patch);
+          sendJson(res, 200, group);
+          return;
+        }
+
+        if (segments.length === 2 && req.method === 'DELETE') {
+          const id = segments[1];
+          await store.deleteGroup(id);
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+
+        sendJson(res, 404, { error: `Not found: ${req.method} ${url.pathname}` });
+        return;
+      }
+
       if (segments[0] !== 'tasks') {
         sendJson(res, 404, { error: `Not found: ${req.method} ${url.pathname}` });
         return;
@@ -67,11 +108,12 @@ export async function createServer({ dbPath, client } = {}) {
         const overdue = url.searchParams.get('overdue') === 'true';
         const tag = url.searchParams.get('tag') ?? undefined;
         const sort = url.searchParams.get('sort') ?? undefined;
+        const group = url.searchParams.get('group') ?? undefined;
         if (sort !== undefined && !isValidSort(sort)) {
           sendJson(res, 400, { error: '"sort" must be one of "priority", "due".' });
           return;
         }
-        sendJson(res, 200, await store.list({ overdue, tag, sort }));
+        sendJson(res, 200, await store.list({ overdue, tag, sort, group }));
         return;
       }
 
@@ -114,7 +156,8 @@ export async function createServer({ dbPath, client } = {}) {
           }
           note = body.note;
         }
-        const task = await store.create(title, due, priority, tags, note);
+        const groupId = 'groupId' in body ? body.groupId : undefined;
+        const task = await store.create(title, due, priority, tags, note, groupId);
         sendJson(res, 201, task);
         return;
       }
@@ -127,10 +170,12 @@ export async function createServer({ dbPath, client } = {}) {
         const hasPriority = 'priority' in body;
         const hasTags = 'tags' in body;
         const hasNote = 'note' in body;
+        const hasGroupId = 'groupId' in body;
 
-        if (!hasCompleted && !hasDue && !hasPriority && !hasTags && !hasNote) {
+        if (!hasCompleted && !hasDue && !hasPriority && !hasTags && !hasNote && !hasGroupId) {
           sendJson(res, 400, {
-            error: 'At least one of "completed", "due", "priority", "tags", or "note" must be provided.',
+            error:
+              'At least one of "completed", "due", "priority", "tags", "note", or "groupId" must be provided.',
           });
           return;
         }
@@ -160,6 +205,7 @@ export async function createServer({ dbPath, client } = {}) {
         if (hasPriority) patch.priority = body.priority;
         if (hasTags) patch.tags = body.tags;
         if (hasNote) patch.note = body.note;
+        if (hasGroupId) patch.groupId = body.groupId;
         const task = await store.update(id, patch);
         sendJson(res, 200, task);
         return;
@@ -175,8 +221,16 @@ export async function createServer({ dbPath, client } = {}) {
 
       sendJson(res, 404, { error: `Not found: ${req.method} ${url.pathname}` });
     } catch (err) {
-      if (err instanceof TaskNotFoundError) {
+      if (err instanceof TaskNotFoundError || err instanceof GroupNotFoundError) {
         sendJson(res, 404, { error: err.message });
+        return;
+      }
+      if (err instanceof InvalidGroupNameError || err instanceof InvalidGroupIdError) {
+        sendJson(res, 400, { error: err.message });
+        return;
+      }
+      if (err instanceof GroupNotEmptyError || err instanceof GroupIsDefaultError) {
+        sendJson(res, 409, { error: err.message });
         return;
       }
       if (err instanceof SyntaxError) {

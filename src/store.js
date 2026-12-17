@@ -10,6 +10,47 @@ export class TaskNotFoundError extends Error {
   }
 }
 
+export class GroupNotFoundError extends Error {
+  constructor(id) {
+    super(`Group not found: ${id}`);
+    this.name = 'GroupNotFoundError';
+    this.id = id;
+  }
+}
+
+export class InvalidGroupNameError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'InvalidGroupNameError';
+  }
+}
+
+export class GroupNotEmptyError extends Error {
+  constructor(id) {
+    super(`Group ${id} still has todos assigned to it; move them out before deleting it.`);
+    this.name = 'GroupNotEmptyError';
+    this.id = id;
+  }
+}
+
+export class GroupIsDefaultError extends Error {
+  constructor(id) {
+    super(`Group ${id} is the current default group and cannot be deleted; make another group default first.`);
+    this.name = 'GroupIsDefaultError';
+    this.id = id;
+  }
+}
+
+export class InvalidGroupIdError extends Error {
+  constructor(groupId) {
+    super(`"groupId" does not match an existing group: ${groupId}`);
+    this.name = 'InvalidGroupIdError';
+    this.groupId = groupId;
+  }
+}
+
+export const MAX_GROUP_NAME_LENGTH = 100;
+
 const DUE_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function isValidDueDate(value) {
@@ -60,10 +101,16 @@ function dedupeTags(tags) {
   return [...new Set(tags)];
 }
 
+function groupsPathFor(dbPath) {
+  return path.join(path.dirname(dbPath), 'groups.json');
+}
+
 export class TaskStore {
   constructor(dbPath) {
     this.dbPath = dbPath;
+    this.groupsPath = groupsPathFor(dbPath);
     this.tasks = [];
+    this.groups = [];
   }
 
   async load() {
@@ -80,6 +127,30 @@ export class TaskStore {
       if (err.code !== 'ENOENT') throw err;
       this.tasks = [];
     }
+
+    try {
+      const raw = await readFile(this.groupsPath, 'utf8');
+      this.groups = JSON.parse(raw);
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+      this.groups = [];
+    }
+
+    if (this.groups.length === 0) {
+      this.groups = [{ id: randomUUID(), name: 'General', isDefault: true }];
+      await this.#saveGroups();
+    }
+
+    const defaultGroup = this.#defaultGroup();
+    let tasksChanged = false;
+    for (const task of this.tasks) {
+      if (!task.groupId) {
+        task.groupId = defaultGroup.id;
+        task.groupName = defaultGroup.name;
+        tasksChanged = true;
+      }
+    }
+    if (tasksChanged) await this.#save();
   }
 
   async #save() {
@@ -87,7 +158,77 @@ export class TaskStore {
     await writeFile(this.dbPath, JSON.stringify(this.tasks, null, 2));
   }
 
-  list({ overdue, tag, sort } = {}) {
+  async #saveGroups() {
+    await mkdir(path.dirname(this.groupsPath), { recursive: true });
+    await writeFile(this.groupsPath, JSON.stringify(this.groups, null, 2));
+  }
+
+  #defaultGroup() {
+    return this.groups.find((g) => g.isDefault);
+  }
+
+  #findGroup(id) {
+    const group = this.groups.find((g) => g.id === id);
+    if (!group) throw new GroupNotFoundError(id);
+    return group;
+  }
+
+  #resolveGroup(groupId) {
+    if (groupId === undefined || groupId === null) return this.#defaultGroup();
+    const found = this.groups.find((g) => g.id === groupId);
+    if (!found) throw new InvalidGroupIdError(groupId);
+    return found;
+  }
+
+  #validateGroupName(name, { excludeId } = {}) {
+    const trimmed = typeof name === 'string' ? name.trim() : '';
+    if (!trimmed) throw new InvalidGroupNameError('A non-empty "name" is required.');
+    if (trimmed.length > MAX_GROUP_NAME_LENGTH) {
+      throw new InvalidGroupNameError(`"name" must be at most ${MAX_GROUP_NAME_LENGTH} characters.`);
+    }
+    if (this.groups.some((g) => g.name === trimmed && g.id !== excludeId)) {
+      throw new InvalidGroupNameError(`A group named "${trimmed}" already exists.`);
+    }
+    return trimmed;
+  }
+
+  listGroups() {
+    return this.groups.map((g) => ({ ...g }));
+  }
+
+  async createGroup(name) {
+    const trimmed = this.#validateGroupName(name);
+    const group = { id: randomUUID(), name: trimmed, isDefault: false };
+    this.groups.push(group);
+    await this.#saveGroups();
+    return { ...group };
+  }
+
+  async updateGroup(id, { name, isDefault } = {}) {
+    const group = this.#findGroup(id);
+    if (name !== undefined) {
+      group.name = this.#validateGroupName(name, { excludeId: id });
+      for (const task of this.tasks) {
+        if (task.groupId === id) task.groupName = group.name;
+      }
+      await this.#save();
+    }
+    if (isDefault === true) {
+      for (const g of this.groups) g.isDefault = g.id === id;
+    }
+    await this.#saveGroups();
+    return { ...group };
+  }
+
+  async deleteGroup(id) {
+    const group = this.#findGroup(id);
+    if (this.tasks.some((t) => t.groupId === id)) throw new GroupNotEmptyError(id);
+    if (group.isDefault) throw new GroupIsDefaultError(id);
+    this.groups = this.groups.filter((g) => g.id !== id);
+    await this.#saveGroups();
+  }
+
+  list({ overdue, tag, sort, group } = {}) {
     const today = new Date().toISOString().slice(0, 10);
     let tasks = this.tasks;
     if (overdue) {
@@ -95,6 +236,9 @@ export class TaskStore {
     }
     if (tag !== undefined) {
       tasks = tasks.filter((task) => task.tags.includes(tag));
+    }
+    if (group !== undefined) {
+      tasks = tasks.filter((task) => task.groupId === group);
     }
     tasks = tasks.map((task) => ({ ...task }));
     if (sort === 'priority') {
@@ -109,7 +253,8 @@ export class TaskStore {
     return tasks;
   }
 
-  async create(title, due = null, priority = 'normal', tags = [], note = '') {
+  async create(title, due = null, priority = 'normal', tags = [], note = '', groupId = undefined) {
+    const group = this.#resolveGroup(groupId);
     const task = {
       id: randomUUID(),
       title,
@@ -118,6 +263,8 @@ export class TaskStore {
       priority,
       tags: dedupeTags(tags),
       note,
+      groupId: group.id,
+      groupName: group.name,
     };
     this.tasks.push(task);
     await this.#save();
@@ -134,13 +281,22 @@ export class TaskStore {
     return this.update(id, { completed });
   }
 
-  async update(id, { completed, due, priority, tags, note } = {}) {
+  async update(id, { completed, due, priority, tags, note, groupId } = {}) {
     const task = this.#find(id);
+    let resolvedGroup;
+    if (groupId !== undefined) {
+      resolvedGroup = this.groups.find((g) => g.id === groupId);
+      if (!resolvedGroup) throw new InvalidGroupIdError(groupId);
+    }
     if (completed !== undefined) task.completed = completed;
     if (due !== undefined) task.due = due;
     if (priority !== undefined) task.priority = priority;
     if (tags !== undefined) task.tags = dedupeTags(tags);
     if (note !== undefined) task.note = note;
+    if (resolvedGroup) {
+      task.groupId = resolvedGroup.id;
+      task.groupName = resolvedGroup.name;
+    }
     await this.#save();
     return { ...task };
   }
