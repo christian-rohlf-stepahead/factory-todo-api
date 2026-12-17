@@ -142,3 +142,45 @@ test('AC1: migrate() is idempotent — running it again on an already-seeded dat
 
   assert.equal(tasks.length, 3, 'expected re-running the migration not to duplicate seed data');
 });
+
+test('AC15: migrate() creates one group named "General", marked default, and assigns every seed todo to it', async () => {
+  const client = createFakeClient();
+  await migrate(client);
+  const store = new TaskStore(client);
+  await store.load();
+  const tasks = await store.list();
+
+  assert.equal(tasks.length, 3);
+  for (const task of tasks) {
+    assert.ok(task.groupId, 'expected every seeded todo to carry a non-null groupId');
+    assert.equal(task.groupName, 'General', 'expected every seeded todo to be assigned to the "General" group');
+  }
+  const groupIds = new Set(tasks.map((t) => t.groupId));
+  assert.equal(groupIds.size, 1, 'expected every seeded todo to be assigned to the same group');
+
+  const freshTask = await store.create('A brand-new task with no explicit group');
+  assert.equal(
+    freshTask.groupName,
+    'General',
+    'expected the "General" group created by migrate() to still be the current default',
+  );
+  assert.equal(
+    freshTask.groupId,
+    [...groupIds][0],
+    'expected a newly created task to default into the same "General" group the seed todos use',
+  );
+});
+
+test('AC15: migrate() is idempotent — running it again does not duplicate the "General" group', async () => {
+  const client = createFakeClient();
+
+  await migrate(client);
+  await migrate(client);
+
+  const store = new TaskStore(client);
+  await store.load();
+  const tasks = await store.list();
+
+  const groupIds = new Set(tasks.map((t) => t.groupId));
+  assert.equal(groupIds.size, 1, 'expected re-running the migration not to create a second "General" group');
+});
