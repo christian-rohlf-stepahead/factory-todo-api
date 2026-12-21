@@ -326,6 +326,26 @@ for (const backend of BACKENDS) {
     assert.ok(groups.some((g) => g.id === defaultGroup.id), 'expected the default group to still exist after a refused delete');
   });
 
+  test(`AC5: /groups keeps rejecting a duplicate name and 409ing on a non-empty or default group once /version exists (${backend.label})`, async (t) => {
+    const ctx = await backend.start();
+    t.after(() => stop(ctx));
+
+    await request(ctx.socketPath, { method: 'POST', path: '/groups', body: { name: 'Work' } });
+    const duplicate = await request(ctx.socketPath, { method: 'POST', path: '/groups', body: { name: 'Work' } });
+    assert.equal(duplicate.status, 400);
+
+    const nonEmpty = (
+      await request(ctx.socketPath, { method: 'POST', path: '/groups', body: { name: 'Errands' } })
+    ).json();
+    await request(ctx.socketPath, { method: 'POST', path: '/tasks', body: { title: 'Buy milk', groupId: nonEmpty.id } });
+    const nonEmptyDelete = await request(ctx.socketPath, { method: 'DELETE', path: `/groups/${nonEmpty.id}` });
+    assert.equal(nonEmptyDelete.status, 409);
+
+    const defaultGroup = await getDefaultGroup(ctx.socketPath);
+    const defaultDelete = await request(ctx.socketPath, { method: 'DELETE', path: `/groups/${defaultGroup.id}` });
+    assert.equal(defaultDelete.status, 409);
+  });
+
   test(`AC9: POST /tasks without "groupId" assigns the new task to the current default group (${backend.label})`, async (t) => {
     const ctx = await backend.start();
     t.after(() => stop(ctx));

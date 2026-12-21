@@ -238,6 +238,21 @@ test('AC5/AC10: GET /tasks.csv quotes and escapes a note containing a comma, a d
   assert.ok(res.text.includes(expectedRow), `expected body to include row: ${expectedRow}\ngot:\n${res.text}`);
 });
 
+test('AC5: GET /tasks.csv keeps quoting and escaping a title with a comma, a double quote, and a line break once /version exists', async (t) => {
+  const ctx = await startJsonTestServer();
+  t.after(() => stop(ctx));
+
+  const title = 'Buy milk, "whole" and\nsoy';
+  const created = (
+    await request(ctx.socketPath, { method: 'POST', path: '/tasks', body: { title } })
+  ).json();
+
+  const res = await request(ctx.socketPath, { path: '/tasks.csv' });
+
+  const expectedRow = [created.id, csvField(title), 'false', '', 'normal', '', ''].join(',');
+  assert.ok(res.text.includes(expectedRow), `expected body to include row: ${expectedRow}\ngot:\n${res.text}`);
+});
+
 test('AC6/AC10: GET /tasks.csv responds 200 OK with only the header row when there are no todos', async (t) => {
   const ctx = await startJsonTestServer();
   t.after(() => stop(ctx));

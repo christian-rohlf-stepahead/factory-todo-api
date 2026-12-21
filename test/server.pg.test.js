@@ -111,3 +111,40 @@ test('AC3: a task created through the API is readable back through the same inje
     [created.id],
   );
 });
+
+test('AC5: the Postgres-backed HTTP API keeps its documented POST/GET/PATCH/DELETE behaviour once /version exists', async (t) => {
+  const client = createFakeClient();
+  await migrate(client);
+  const ctx = await startTestServer(client);
+  t.after(() => stop(ctx));
+
+  const created = (
+    await request(ctx.socketPath, {
+      method: 'POST',
+      path: '/tasks',
+      body: { title: 'Buy milk', priority: 'high', tags: ['home'] },
+    })
+  ).json();
+  assert.equal(created.title, 'Buy milk');
+  assert.equal(created.completed, false);
+  assert.equal(created.priority, 'high');
+  assert.deepEqual(created.tags, ['home']);
+
+  const listed = (await request(ctx.socketPath, { path: '/tasks' })).json();
+  assert.equal(listed.length, 4, 'expected the 3 seeded todos plus the one just created');
+
+  const patched = (
+    await request(ctx.socketPath, {
+      method: 'PATCH',
+      path: `/tasks/${created.id}`,
+      body: { completed: true },
+    })
+  ).json();
+  assert.equal(patched.completed, true);
+
+  const deleteRes = await request(ctx.socketPath, { method: 'DELETE', path: `/tasks/${created.id}` });
+  assert.equal(deleteRes.status, 204);
+
+  const afterDelete = (await request(ctx.socketPath, { path: '/tasks' })).json();
+  assert.equal(afterDelete.length, 3);
+});

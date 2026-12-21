@@ -585,6 +585,60 @@ test('AC6: GET /tasks without a sort parameter keeps returning tasks in insertio
   );
 });
 
+test('AC5: GET /tasks keeps its sort, overdue/tag filtering, and note validation behaviour once /version exists', async (t) => {
+  const ctx = await startTestServer();
+  t.after(() => stop(ctx));
+
+  const overdue = (
+    await request(ctx.socketPath, {
+      method: 'POST',
+      path: '/tasks',
+      body: { title: 'Overdue', due: '2000-01-01', priority: 'low', tags: ['home'] },
+    })
+  ).json();
+  const high = (
+    await request(ctx.socketPath, {
+      method: 'POST',
+      path: '/tasks',
+      body: { title: 'High priority', priority: 'high', tags: ['work'] },
+    })
+  ).json();
+
+  const byPriority = (await request(ctx.socketPath, { path: '/tasks?sort=priority' })).json();
+  assert.deepEqual(
+    byPriority.map((t) => t.id),
+    [high.id, overdue.id],
+  );
+
+  const byDue = (await request(ctx.socketPath, { path: '/tasks?sort=due' })).json();
+  assert.deepEqual(
+    byDue.map((t) => t.id),
+    [overdue.id, high.id],
+  );
+
+  const overdueOnly = (await request(ctx.socketPath, { path: '/tasks?overdue=true' })).json();
+  assert.deepEqual(
+    overdueOnly.map((t) => t.id),
+    [overdue.id],
+  );
+
+  const tagged = (await request(ctx.socketPath, { path: '/tasks?tag=work' })).json();
+  assert.deepEqual(
+    tagged.map((t) => t.id),
+    [high.id],
+  );
+
+  const badSort = await request(ctx.socketPath, { path: '/tasks?sort=bogus' });
+  assert.equal(badSort.status, 400);
+
+  const badNote = await request(ctx.socketPath, {
+    method: 'POST',
+    path: '/tasks',
+    body: { title: 'Too long', note: 'x'.repeat(501) },
+  });
+  assert.equal(badNote.status, 400);
+});
+
 test('AC7: README documents the sort query parameter and its ordering rules', async () => {
   const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
   const start = readme.indexOf('### `GET /tasks`');
