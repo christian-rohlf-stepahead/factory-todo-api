@@ -225,6 +225,15 @@ under tasks that still point to it, and there must always be a default).
 query parameter along with every other one, and its header row and columns
 are unchanged — it does not include `groupId` or `groupName`.
 
+### `GET /version`
+
+Report the running API's name and version.
+
+Response: `200 OK` with `{ "name": "todo-api", "version": "1.0.0" }`, read
+from this repository's `package.json` (not hardcoded). Any other method on
+`/version` (`POST`, `PATCH`, `DELETE`, ...) returns `404 Not Found`, like any
+other unrecognized route in this API.
+
 ### Errors
 
 Errors are returned as `{ "error": "..." }` with a `4xx` status code, e.g. a
