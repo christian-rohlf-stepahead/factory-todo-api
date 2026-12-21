@@ -1,4 +1,6 @@
 import { createServer as createHttpServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { stringify } from 'csv-stringify/sync';
 import {
   TaskStore,
@@ -33,6 +35,8 @@ async function readJsonBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
+const packageJsonPath = fileURLToPath(new URL('../package.json', import.meta.url));
+
 export async function createServer({ dbPath, client } = {}) {
   if (client) await ensureSchema(client);
   const store = client ? new PgTaskStore(client) : new TaskStore(dbPath);
@@ -42,6 +46,16 @@ export async function createServer({ dbPath, client } = {}) {
     try {
       const url = new URL(req.url, 'http://localhost');
       const segments = url.pathname.split('/').filter(Boolean);
+
+      if (url.pathname === '/version') {
+        if (req.method !== 'GET') {
+          sendJson(res, 404, { error: `Not found: ${req.method} ${url.pathname}` });
+          return;
+        }
+        const pkg = JSON.parse(await readFile(packageJsonPath, 'utf8'));
+        sendJson(res, 200, { name: pkg.name, version: pkg.version });
+        return;
+      }
 
       if (url.pathname === '/tasks.csv' && req.method === 'GET') {
         const tasks = await store.list();
