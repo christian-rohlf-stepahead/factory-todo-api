@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import http from 'node:http';
+import pg from 'pg';
 import { createServer } from '../src/server.js';
 import { createFakeClient } from './helpers/fakePgClient.js';
 
@@ -140,7 +141,40 @@ test('AC2: GET /version tracks a change to package.json rather than returning a 
   assert.equal(after.version, sentinel.version);
 });
 
-test('AC3: GET /version succeeds even when the injected Postgres client throws on every query, proving the handler never queries the store', async (t) => {
+test('AC3: GET /version opens no Postgres connection of its own and queries no store', async (t) => {
+  // Two distinct guarantees, trapped two distinct ways:
+  //
+  // "queries no store" — make the client createServer() was given throw on
+  // any query made once startup (ensureSchema + store.load()) has finished,
+  // so a handler that reaches into the injected store fails loudly instead
+  // of the trap merely recording that it was never called.
+  //
+  // "opens no database connection" — `pg` (the only Postgres client library
+  // this repository depends on; see src/index.js's `import pg from 'pg'`)
+  // is a CommonJS package, so its default export is the one shared
+  // `module.exports` object every importer in this process sees. Replacing
+  // its `Pool`/`Client` constructors with ones that throw, for the duration
+  // of this test, means ANY code in the running process — not just the
+  // store this test wired in — that opens its own Postgres connection the
+  // way this codebase already does (`new pg.Pool(...)` / `new pg.Client(...)`)
+  // is caught, not only a call through the test's injected client.
+  const OriginalPool = pg.Pool;
+  const OriginalClient = pg.Client;
+  pg.Pool = class {
+    constructor() {
+      throw new Error('GET /version must not open its own Postgres connection (new pg.Pool)');
+    }
+  };
+  pg.Client = class {
+    constructor() {
+      throw new Error('GET /version must not open its own Postgres connection (new pg.Client)');
+    }
+  };
+  t.after(() => {
+    pg.Pool = OriginalPool;
+    pg.Client = OriginalClient;
+  });
+
   const client = createFakeClient();
   let queriesAfterStartup = 0;
   let armed = false;
@@ -162,8 +196,12 @@ test('AC3: GET /version succeeds even when the injected Postgres client throws o
 
   const res = await request(ctx.socketPath, { path: '/version' });
 
-  assert.equal(queriesAfterStartup, 0);
-  assert.equal(res.status, 200, 'a query made during handling would throw and surface as a non-200 response');
+  assert.equal(queriesAfterStartup, 0, 'expected no query against the injected store while handling GET /version');
+  assert.equal(
+    res.status,
+    200,
+    'a query made during handling, or a new Postgres connection opened to answer it, would throw and surface as a non-200 response',
+  );
   const body = res.json();
   assert.deepEqual(Object.keys(body).sort(), ['name', 'version']);
 });
