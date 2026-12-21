@@ -164,17 +164,21 @@ test('AC1/AC5: GET /tasks/summary returns 200 with zero counts shaped exactly {t
   assert.deepEqual(body, { total: 0, open: 0, done: 0, overdue: 0 });
 });
 
-test('AC1/AC2/AC3/AC4/AC7: GET /tasks/summary returns correct total/open/done/overdue counts over a mixed store', async (t) => {
+test('AC1/AC2/AC3/AC4/AC7: GET /tasks/summary returns correct total/open/done/overdue counts over a mixed store spanning two groups and tagged and untagged todos', async (t) => {
   const ctx = await startTestServer();
   t.after(() => stop(ctx));
 
-  // Overdue and open: not completed, due date before today.
+  const otherGroup = (
+    await request(ctx.socketPath, { method: 'POST', path: '/groups', body: { name: 'Other' } })
+  ).json();
+
+  // Default group, untagged, overdue and open: not completed, due date before today.
   await request(ctx.socketPath, {
     method: 'POST',
     path: '/tasks',
     body: { title: 'Overdue open', due: '2020-01-01' },
   });
-  // Done, and excluded from overdue despite a past due date.
+  // Default group, untagged, done, and excluded from overdue despite a past due date.
   const completedOverdue = (
     await request(ctx.socketPath, {
       method: 'POST',
@@ -187,29 +191,45 @@ test('AC1/AC2/AC3/AC4/AC7: GET /tasks/summary returns correct total/open/done/ov
     path: `/tasks/${completedOverdue.id}`,
     body: { completed: true },
   });
-  // Done, with no due date.
-  const completedNoDue = (
-    await request(ctx.socketPath, { method: 'POST', path: '/tasks', body: { title: 'Done no due' } })
-  ).json();
-  await request(ctx.socketPath, {
-    method: 'PATCH',
-    path: `/tasks/${completedNoDue.id}`,
-    body: { completed: true },
-  });
-  // Open, due in the future.
+  // Default group, untagged, open, due in the future.
   await request(ctx.socketPath, {
     method: 'POST',
     path: '/tasks',
     body: { title: 'Open future', due: '2099-01-01' },
   });
-  // Open, with no due date.
+  // Default group, untagged, open, with no due date.
   await request(ctx.socketPath, { method: 'POST', path: '/tasks', body: { title: 'Open no due' } });
+  // A different, non-default group, tagged, overdue and open: proves the
+  // summary isn't scoped to the default group or to untagged todos.
+  await request(ctx.socketPath, {
+    method: 'POST',
+    path: '/tasks',
+    body: { title: 'Other group overdue', due: '2020-01-02', tags: ['work'], groupId: otherGroup.id },
+  });
+  // Same non-default group, tagged, done.
+  const otherGroupDone = (
+    await request(ctx.socketPath, {
+      method: 'POST',
+      path: '/tasks',
+      body: { title: 'Other group done', tags: ['home'], groupId: otherGroup.id },
+    })
+  ).json();
+  await request(ctx.socketPath, {
+    method: 'PATCH',
+    path: `/tasks/${otherGroupDone.id}`,
+    body: { completed: true },
+  });
+
+  // Sanity check: confirm the two todos above really do live in a group other
+  // than the default one, so the summary counting them proves it spans groups.
+  const otherGroupTasks = (await request(ctx.socketPath, { path: `/tasks?group=${otherGroup.id}` })).json();
+  assert.equal(otherGroupTasks.length, 2);
 
   const res = await request(ctx.socketPath, { path: '/tasks/summary' });
   const body = res.json();
 
   assert.equal(res.status, 200);
-  assert.deepEqual(body, { total: 5, open: 3, done: 2, overdue: 1 });
+  assert.deepEqual(body, { total: 7, open: 4, done: 3, overdue: 2 });
 });
 
 test('GET /tasks?tag=<tag> returns only tasks with that tag', async (t) => {
