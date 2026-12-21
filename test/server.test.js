@@ -152,6 +152,66 @@ test('GET /tasks?overdue=true returns only incomplete tasks with a due date stri
   );
 });
 
+test('AC1/AC5: GET /tasks/summary returns 200 with zero counts shaped exactly {total,open,done,overdue} when the store is empty', async (t) => {
+  const ctx = await startTestServer();
+  t.after(() => stop(ctx));
+
+  const res = await request(ctx.socketPath, { path: '/tasks/summary' });
+  const body = res.json();
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(Object.keys(body).sort(), ['done', 'open', 'overdue', 'total']);
+  assert.deepEqual(body, { total: 0, open: 0, done: 0, overdue: 0 });
+});
+
+test('AC1/AC2/AC3/AC4/AC7: GET /tasks/summary returns correct total/open/done/overdue counts over a mixed store', async (t) => {
+  const ctx = await startTestServer();
+  t.after(() => stop(ctx));
+
+  // Overdue and open: not completed, due date before today.
+  await request(ctx.socketPath, {
+    method: 'POST',
+    path: '/tasks',
+    body: { title: 'Overdue open', due: '2020-01-01' },
+  });
+  // Done, and excluded from overdue despite a past due date.
+  const completedOverdue = (
+    await request(ctx.socketPath, {
+      method: 'POST',
+      path: '/tasks',
+      body: { title: 'Completed overdue', due: '2020-01-01' },
+    })
+  ).json();
+  await request(ctx.socketPath, {
+    method: 'PATCH',
+    path: `/tasks/${completedOverdue.id}`,
+    body: { completed: true },
+  });
+  // Done, with no due date.
+  const completedNoDue = (
+    await request(ctx.socketPath, { method: 'POST', path: '/tasks', body: { title: 'Done no due' } })
+  ).json();
+  await request(ctx.socketPath, {
+    method: 'PATCH',
+    path: `/tasks/${completedNoDue.id}`,
+    body: { completed: true },
+  });
+  // Open, due in the future.
+  await request(ctx.socketPath, {
+    method: 'POST',
+    path: '/tasks',
+    body: { title: 'Open future', due: '2099-01-01' },
+  });
+  // Open, with no due date.
+  await request(ctx.socketPath, { method: 'POST', path: '/tasks', body: { title: 'Open no due' } });
+
+  const res = await request(ctx.socketPath, { path: '/tasks/summary' });
+  const body = res.json();
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(body, { total: 5, open: 3, done: 2, overdue: 1 });
+});
+
 test('GET /tasks?tag=<tag> returns only tasks with that tag', async (t) => {
   const ctx = await startTestServer();
   t.after(() => stop(ctx));

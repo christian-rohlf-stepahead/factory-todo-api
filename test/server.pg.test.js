@@ -92,6 +92,56 @@ test('AC2/AC3: the HTTP API keeps its documented POST/GET/PATCH/DELETE behaviour
   assert.equal(afterDelete.length, 3);
 });
 
+test('AC5/AC6: GET /tasks/summary returns 200 with zero counts when the Postgres-backed store is empty', async (t) => {
+  const client = createFakeClient();
+  const ctx = await startTestServer(client);
+  t.after(() => stop(ctx));
+
+  const res = await request(ctx.socketPath, { path: '/tasks/summary' });
+  const body = res.json();
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(body, { total: 0, open: 0, done: 0, overdue: 0 });
+});
+
+test('AC2/AC3/AC4/AC6: GET /tasks/summary returns correct total/open/done/overdue counts when backed by Postgres', async (t) => {
+  const client = createFakeClient();
+  const ctx = await startTestServer(client);
+  t.after(() => stop(ctx));
+
+  // Overdue and open: not completed, due date before today.
+  await request(ctx.socketPath, {
+    method: 'POST',
+    path: '/tasks',
+    body: { title: 'Overdue open', due: '2020-01-01' },
+  });
+  // Done, and excluded from overdue despite a past due date.
+  const completedOverdue = (
+    await request(ctx.socketPath, {
+      method: 'POST',
+      path: '/tasks',
+      body: { title: 'Completed overdue', due: '2020-01-01' },
+    })
+  ).json();
+  await request(ctx.socketPath, {
+    method: 'PATCH',
+    path: `/tasks/${completedOverdue.id}`,
+    body: { completed: true },
+  });
+  // Open, due in the future.
+  await request(ctx.socketPath, {
+    method: 'POST',
+    path: '/tasks',
+    body: { title: 'Open future', due: '2099-01-01' },
+  });
+
+  const res = await request(ctx.socketPath, { path: '/tasks/summary' });
+  const body = res.json();
+
+  assert.equal(res.status, 200);
+  assert.deepEqual(body, { total: 3, open: 2, done: 1, overdue: 1 });
+});
+
 test('AC3: a task created through the API is readable back through the same injected Postgres client, with no Postgres server running and no DATABASE_URL set', async (t) => {
   assert.equal(process.env.DATABASE_URL, undefined, 'expected no Postgres connection string to be configured');
 
