@@ -143,6 +143,31 @@ by one row per task. `tags` is rendered as the task's tags joined with `;`.
 A `title` or `note` containing a comma, a double quote, or a line break is
 quoted and escaped per CSV rules (RFC 4180).
 
+### `GET /tasks/summary`
+
+Count all tasks, across all groups. Query parameters are ignored on this
+endpoint: `group`, `tag`, `overdue` or `sort` give the same counts as none.
+
+Response: `200 OK` with an object holding exactly four whole numbers:
+
+```json
+{ "total": 5, "open": 3, "done": 2, "overdue": 1 }
+```
+
+- `total` — the number of tasks `GET /tasks` returns with no query
+  parameters.
+- `open` — the tasks not completed (`completed: false`).
+- `done` — the tasks completed (`completed: true`); `open` + `done` always
+  equals `total`.
+- `overdue` — the tasks not completed with a due date strictly before today
+  (UTC), the same rule as `GET /tasks?overdue=true`. A task due today, a task
+  with no due date and a completed task are not counted. An overdue task is
+  also counted in `open`.
+
+With no tasks, every count is `0`. Only `GET` is served here: `PATCH` and
+`DELETE /tasks/summary` are handled as `/tasks/:id` with the id `summary`
+and answer `404 Not Found` (`Task not found: summary`).
+
 ### `PATCH /tasks/:id`
 
 Update a task's `completed` status, `due` date, `priority`, `tags`, `note`,

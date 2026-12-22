@@ -63,6 +63,21 @@ export async function createServer({ dbPath, client } = {}) {
         return;
       }
 
+      if (url.pathname === '/tasks/summary' && req.method === 'GET') {
+        // Counts every task, ignoring query parameters; overdue reuses the
+        // store's own GET /tasks?overdue=true rule so the two never disagree.
+        const tasks = await store.list();
+        const overdue = await store.list({ overdue: true });
+        const done = tasks.filter((task) => task.completed).length;
+        sendJson(res, 200, {
+          total: tasks.length,
+          open: tasks.length - done,
+          done,
+          overdue: overdue.length,
+        });
+        return;
+      }
+
       if (segments[0] === 'groups') {
         if (segments.length === 1 && req.method === 'GET') {
           sendJson(res, 200, await store.listGroups());
