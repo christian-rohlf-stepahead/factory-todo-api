@@ -104,6 +104,16 @@ export async function createServer({ dbPath, client } = {}) {
         return;
       }
 
+      if (segments.length === 2 && segments[1] === 'summary' && req.method === 'GET') {
+        const [tasks, overdueTasks] = await Promise.all([store.list(), store.list({ overdue: true })]);
+        const total = tasks.length;
+        const done = tasks.filter((task) => task.completed === true).length;
+        const open = total - done;
+        const overdue = overdueTasks.length;
+        sendJson(res, 200, { total, open, done, overdue });
+        return;
+      }
+
       if (segments.length === 1 && req.method === 'GET') {
         const overdue = url.searchParams.get('overdue') === 'true';
         const tag = url.searchParams.get('tag') ?? undefined;

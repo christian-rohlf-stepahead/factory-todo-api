@@ -143,6 +143,20 @@ by one row per task. `tags` is rendered as the task's tags joined with `;`.
 A `title` or `note` containing a comma, a double quote, or a line break is
 quoted and escaped per CSV rules (RFC 4180).
 
+### `GET /tasks/summary`
+
+Summarize all tasks: total, open, done, and overdue counts.
+
+Query parameters are accepted but ignored: the response always covers every
+task, regardless of group, tag, or any other filter.
+
+Response: `200 OK` with
+`{ "total": n, "open": n, "done": n, "overdue": n }`, where `total` is the
+count of every task, `done` is the count with `completed: true`, `open` is
+`total` minus `done`, and `overdue` is the count of tasks that are not
+completed and have a due date strictly before today (UTC) — the same rule
+`GET /tasks?overdue=true` applies.
+
 ### `PATCH /tasks/:id`
 
 Update a task's `completed` status, `due` date, `priority`, `tags`, `note`,
