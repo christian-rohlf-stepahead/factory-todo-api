@@ -119,6 +119,27 @@ Query parameters:
 Response: `200 OK` with an array of tasks, `400 Bad Request` if `sort` is
 present and isn't `"priority"` or `"due"`.
 
+### `GET /tasks/summary`
+
+Count every task. Query parameters are ignored: the summary always counts
+the whole list.
+
+Response: `200 OK` with exactly four whole numbers:
+
+```json
+{ "total": 5, "open": 3, "done": 2, "overdue": 1 }
+```
+
+- `total` — the number of tasks (the same as `GET /tasks` returns).
+- `open` — tasks whose `completed` is `false`.
+- `done` — tasks whose `completed` is `true`. `open + done = total`.
+- `overdue` — means exactly the same as the `overdue` filter of `GET /tasks`:
+  not completed, with a due date strictly before today (UTC). It always
+  equals the number of tasks `GET /tasks?overdue=true` returns. Overdue tasks
+  are also counted in `open`.
+
+With no tasks, all four are `0`.
+
 ### `GET /tasks.csv`
 
 Export all tasks as CSV, in the same order as `GET /tasks` with no query
