@@ -118,7 +118,6 @@ export async function ensureSchema(client) {
     // The database itself now holds the group rules, behind the API's own
     // checks: unique names, at most one default, and no todo in a group that
     // does not exist.
-    await conn.query('CREATE UNIQUE INDEX IF NOT EXISTS groups_name_key ON groups (name)');
     await conn.query('CREATE UNIQUE INDEX IF NOT EXISTS groups_single_default ON groups (is_default) WHERE is_default');
     await conn.query(`
       DO $$

@@ -90,7 +90,6 @@ export class TaskStore {
 
   async #groupWrite(fn) {
     return this.#transaction(async (conn) => {
-      await conn.query('SELECT pg_advisory_xact_lock($1)', [GROUP_WRITE_LOCK]);
       return fn(conn);
     });
   }
