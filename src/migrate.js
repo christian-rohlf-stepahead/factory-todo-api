@@ -60,7 +60,7 @@ async function ensureDefaultGroup(client) {
   );
   if (existingDefault.length > 0) return existingDefault[0];
 
-  const { rows: anyGroup } = await client.query('SELECT id, name FROM groups LIMIT 1');
+  const { rows: anyGroup } = await client.query('SELECT id, name FROM groups ORDER BY seq ASC LIMIT 1');
   if (anyGroup.length > 0) {
     await client.query('UPDATE groups SET is_default = $2 WHERE id = $1', [anyGroup[0].id, true]);
     return anyGroup[0];

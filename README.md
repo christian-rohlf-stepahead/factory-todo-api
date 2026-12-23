@@ -213,7 +213,8 @@ rather than failing.
 ### Repair on upgrade
 
 When this version first starts on a database written by an earlier one, it
-repairs, once, any data that already breaks those rules, before serving:
+repairs (in `src/migrations/repairGroupData.js`, kept apart from the rules
+themselves in `src/migrate.js` so it can be read and checked alone), once, any data that already breaks those rules, before serving:
 
 - groups sharing a name: the earliest-created keeps the name, each later one
   (in order of creation) gets " (2)", " (3)", … added — skipping a suffix
