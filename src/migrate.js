@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { repairGroups, repairTasks } from './migrations/repairGroupData.js';
 
 // Fixed ids for the three seed todos, so re-running the migration against an
 // already-seeded database is a no-op (ON CONFLICT (id) DO NOTHING) instead of
@@ -59,7 +60,7 @@ async function ensureDefaultGroup(client) {
   );
   if (existingDefault.length > 0) return existingDefault[0];
 
-  const { rows: anyGroup } = await client.query('SELECT id, name FROM groups LIMIT 1');
+  const { rows: anyGroup } = await client.query('SELECT id, name FROM groups ORDER BY seq ASC LIMIT 1');
   if (anyGroup.length > 0) {
     await client.query('UPDATE groups SET is_default = $2 WHERE id = $1', [anyGroup[0].id, true]);
     return anyGroup[0];
@@ -102,11 +103,55 @@ export async function ensureSchema(client) {
   await client.query(`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_id TEXT`);
   await client.query(`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_name TEXT`);
 
-  const defaultGroup = await ensureDefaultGroup(client);
-  await client.query('UPDATE tasks SET group_id = $1, group_name = $2 WHERE group_id IS NULL', [
-    defaultGroup.id,
-    defaultGroup.name,
-  ]);
+  await inTransaction(client, async (conn) => {
+    // Keeps a second starting instance, and the previous version still
+    // serving during a rolling upgrade, from changing groups or todos while
+    // they are repaired and the constraints below are put in place.
+    await conn.query('LOCK TABLE groups, tasks IN SHARE ROW EXCLUSIVE MODE');
+
+    // The one-time repair lives in its own file so it can be read and
+    // checked alone; it must run before the rules below can be put in place.
+    await repairGroups(conn);
+    const defaultGroup = await ensureDefaultGroup(conn);
+    await repairTasks(conn, defaultGroup);
+
+    // The database itself now holds the group rules, behind the API's own
+    // checks: unique names, at most one default, and no todo in a group that
+    // does not exist.
+    await conn.query('CREATE UNIQUE INDEX IF NOT EXISTS groups_name_key ON groups (name)');
+    await conn.query('CREATE UNIQUE INDEX IF NOT EXISTS groups_single_default ON groups (is_default) WHERE is_default');
+    await conn.query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tasks_group_id_fkey') THEN
+          ALTER TABLE tasks ADD CONSTRAINT tasks_group_id_fkey FOREIGN KEY (group_id) REFERENCES groups (id);
+        END IF;
+      END
+      $$
+    `);
+  });
+}
+
+// Runs `fn` in one transaction on one connection (checked out of a pg.Pool
+// when given one).
+async function inTransaction(client, fn) {
+  const pooled = typeof client.connect === 'function' && 'totalCount' in client;
+  const conn = pooled ? await client.connect() : client;
+  try {
+    await conn.query('BEGIN');
+    const result = await fn(conn);
+    await conn.query('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      await conn.query('ROLLBACK');
+    } catch {
+      // The original error is the one worth reporting.
+    }
+    throw err;
+  } finally {
+    if (pooled) conn.release();
+  }
 }
 
 // Ensures the schema, then seeds the three example todos every fresh

@@ -33,7 +33,7 @@ function splitList(text) {
 
 // Extracts the WHERE clause text, stopping before ORDER BY/LIMIT if present.
 function parseWhereClause(sql) {
-  const match = sql.match(/\bWHERE\s+(.+?)(?:\s+ORDER BY\b|\s+LIMIT\b|$)/is);
+  const match = sql.match(/\bWHERE\s+(.+?)(?:\s+ORDER BY\b|\s+LIMIT\b|\s+FOR\s+(?:SHARE|UPDATE)\b|$)/is);
   return match ? match[1].trim() : null;
 }
 
@@ -76,6 +76,12 @@ export function createFakeClient() {
       const sql = text.trim();
 
       if (/^CREATE TABLE/i.test(sql)) {
+        return { rows: [] };
+      }
+
+      // Transactions, locks, indexes and constraints change nothing in a
+      // single-threaded in-memory table; the real-Postgres tests cover them.
+      if (/^(BEGIN|COMMIT|ROLLBACK|LOCK\b|DO\b|CREATE UNIQUE INDEX|SELECT pg_advisory_xact_lock)/i.test(sql)) {
         return { rows: [] };
       }
 
