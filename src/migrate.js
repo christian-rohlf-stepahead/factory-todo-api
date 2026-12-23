@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { repairGroups, repairTasks } from './migrations/repairGroupData.js';
 
 // Fixed ids for the three seed todos, so re-running the migration against an
 // already-seeded database is a no-op (ON CONFLICT (id) DO NOTHING) instead of
@@ -108,6 +109,8 @@ export async function ensureSchema(client) {
     // they are repaired and the constraints below are put in place.
     await conn.query('LOCK TABLE groups, tasks IN SHARE ROW EXCLUSIVE MODE');
 
+    // The one-time repair lives in its own file so it can be read and
+    // checked alone; it must run before the rules below can be put in place.
     await repairGroups(conn);
     const defaultGroup = await ensureDefaultGroup(conn);
     await repairTasks(conn, defaultGroup);
@@ -148,57 +151,6 @@ async function inTransaction(client, fn) {
     throw err;
   } finally {
     if (pooled) conn.release();
-  }
-}
-
-// One-time repair of groups damaged before the database enforced the group
-// rules (a no-op on data that keeps them):
-// - groups sharing a name: the earliest-created keeps it, each later one is
-//   renamed by adding " (2)", " (3)", ... in order of creation (skipping a
-//   suffix another group already uses);
-// - more than one default: the earliest-created of them stays default.
-async function repairGroups(conn) {
-  const { rows } = await conn.query('SELECT seq, id, name, is_default FROM groups ORDER BY seq ASC');
-  const groups = [...rows].sort((a, b) => a.seq - b.seq);
-
-  const taken = new Set(groups.map((g) => g.name));
-  const kept = new Set();
-  for (const group of groups) {
-    if (!kept.has(group.name)) {
-      kept.add(group.name);
-      continue;
-    }
-    let n = 2;
-    while (taken.has(`${group.name} (${n})`)) n += 1;
-    const newName = `${group.name} (${n})`;
-    taken.add(newName);
-    await conn.query('UPDATE groups SET name = $2 WHERE id = $1', [group.id, newName]);
-    group.name = newName;
-  }
-
-  const defaults = groups.filter((g) => g.is_default);
-  for (const extra of defaults.slice(1)) {
-    await conn.query('UPDATE groups SET is_default = $2 WHERE id = $1', [extra.id, false]);
-  }
-}
-
-// One-time repair of todos: a todo with no group, or in a group that no
-// longer exists, goes to the default group; a todo showing an outdated group
-// name shows its group's current name. Nothing else is touched.
-async function repairTasks(conn, defaultGroup) {
-  const { rows: groups } = await conn.query('SELECT id, name FROM groups');
-  const nameById = new Map(groups.map((g) => [g.id, g.name]));
-  const { rows: tasks } = await conn.query('SELECT id, group_id, group_name FROM tasks');
-  for (const task of tasks) {
-    if (task.group_id === null || task.group_id === undefined || !nameById.has(task.group_id)) {
-      await conn.query('UPDATE tasks SET group_id = $2, group_name = $3 WHERE id = $1', [
-        task.id,
-        defaultGroup.id,
-        defaultGroup.name,
-      ]);
-    } else if (task.group_name !== nameById.get(task.group_id)) {
-      await conn.query('UPDATE tasks SET group_name = $2 WHERE id = $1', [task.id, nameById.get(task.group_id)]);
-    }
   }
 }
 
