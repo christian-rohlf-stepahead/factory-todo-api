@@ -102,11 +102,104 @@ export async function ensureSchema(client) {
   await client.query(`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_id TEXT`);
   await client.query(`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_name TEXT`);
 
-  const defaultGroup = await ensureDefaultGroup(client);
-  await client.query('UPDATE tasks SET group_id = $1, group_name = $2 WHERE group_id IS NULL', [
-    defaultGroup.id,
-    defaultGroup.name,
-  ]);
+  await inTransaction(client, async (conn) => {
+    // Keeps a second starting instance, and the previous version still
+    // serving during a rolling upgrade, from changing groups or todos while
+    // they are repaired and the constraints below are put in place.
+    await conn.query('LOCK TABLE groups, tasks IN SHARE ROW EXCLUSIVE MODE');
+
+    await repairGroups(conn);
+    const defaultGroup = await ensureDefaultGroup(conn);
+    await repairTasks(conn, defaultGroup);
+
+    // The database itself now holds the group rules, behind the API's own
+    // checks: unique names, at most one default, and no todo in a group that
+    // does not exist.
+    await conn.query('CREATE UNIQUE INDEX IF NOT EXISTS groups_name_key ON groups (name)');
+    await conn.query('CREATE UNIQUE INDEX IF NOT EXISTS groups_single_default ON groups (is_default) WHERE is_default');
+    await conn.query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tasks_group_id_fkey') THEN
+          ALTER TABLE tasks ADD CONSTRAINT tasks_group_id_fkey FOREIGN KEY (group_id) REFERENCES groups (id);
+        END IF;
+      END
+      $$
+    `);
+  });
+}
+
+// Runs `fn` in one transaction on one connection (checked out of a pg.Pool
+// when given one).
+async function inTransaction(client, fn) {
+  const pooled = typeof client.connect === 'function' && 'totalCount' in client;
+  const conn = pooled ? await client.connect() : client;
+  try {
+    await conn.query('BEGIN');
+    const result = await fn(conn);
+    await conn.query('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      await conn.query('ROLLBACK');
+    } catch {
+      // The original error is the one worth reporting.
+    }
+    throw err;
+  } finally {
+    if (pooled) conn.release();
+  }
+}
+
+// One-time repair of groups damaged before the database enforced the group
+// rules (a no-op on data that keeps them):
+// - groups sharing a name: the earliest-created keeps it, each later one is
+//   renamed by adding " (2)", " (3)", ... in order of creation (skipping a
+//   suffix another group already uses);
+// - more than one default: the earliest-created of them stays default.
+async function repairGroups(conn) {
+  const { rows } = await conn.query('SELECT seq, id, name, is_default FROM groups ORDER BY seq ASC');
+  const groups = [...rows].sort((a, b) => a.seq - b.seq);
+
+  const taken = new Set(groups.map((g) => g.name));
+  const kept = new Set();
+  for (const group of groups) {
+    if (!kept.has(group.name)) {
+      kept.add(group.name);
+      continue;
+    }
+    let n = 2;
+    while (taken.has(`${group.name} (${n})`)) n += 1;
+    const newName = `${group.name} (${n})`;
+    taken.add(newName);
+    await conn.query('UPDATE groups SET name = $2 WHERE id = $1', [group.id, newName]);
+    group.name = newName;
+  }
+
+  const defaults = groups.filter((g) => g.is_default);
+  for (const extra of defaults.slice(1)) {
+    await conn.query('UPDATE groups SET is_default = $2 WHERE id = $1', [extra.id, false]);
+  }
+}
+
+// One-time repair of todos: a todo with no group, or in a group that no
+// longer exists, goes to the default group; a todo showing an outdated group
+// name shows its group's current name. Nothing else is touched.
+async function repairTasks(conn, defaultGroup) {
+  const { rows: groups } = await conn.query('SELECT id, name FROM groups');
+  const nameById = new Map(groups.map((g) => [g.id, g.name]));
+  const { rows: tasks } = await conn.query('SELECT id, group_id, group_name FROM tasks');
+  for (const task of tasks) {
+    if (task.group_id === null || task.group_id === undefined || !nameById.has(task.group_id)) {
+      await conn.query('UPDATE tasks SET group_id = $2, group_name = $3 WHERE id = $1', [
+        task.id,
+        defaultGroup.id,
+        defaultGroup.name,
+      ]);
+    } else if (task.group_name !== nameById.get(task.group_id)) {
+      await conn.query('UPDATE tasks SET group_name = $2 WHERE id = $1', [task.id, nameById.get(task.group_id)]);
+    }
+  }
 }
 
 // Ensures the schema, then seeds the three example todos every fresh

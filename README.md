@@ -58,6 +58,11 @@ alongside the already-filled-in `todo` username.
 npm test
 ```
 
+`test/concurrency.pg.test.js` starts a throwaway Postgres server (from
+`initdb`/`pg_ctl` on the `PATH` or under `/usr/lib/postgresql/*/bin`) to
+check simultaneous requests and the upgrade repair; it is skipped when
+Postgres is not installed or when run as root.
+
 ## API
 
 All request and response bodies are JSON. A task has the shape:
@@ -182,6 +187,45 @@ A group is a named bucket a task belongs to, with the shape:
 unique (case-sensitive exact match) across groups. Exactly one group is
 always marked `isDefault: true`; a fresh database's migration creates one
 named `General` and assigns every seed todo to it.
+
+### Simultaneous requests
+
+These rules hold however many clients send requests at the same moment
+(with the Postgres store; the database itself also enforces them):
+
+- **Names stay unique.** Of several simultaneous `POST /groups` (or
+  `PATCH /groups/:id` renames) with the same name, exactly one succeeds; the
+  others get `400 Bad Request` with the usual "already exists" reason.
+- **Exactly one default.** Of several groups made default at the same
+  moment, the one applied last is the default afterwards; all requests
+  answer `200 OK`.
+- **No task in a deleted group.** A task moved into (or created in) a group
+  while that group is being deleted: either the deletion is refused with
+  `409 Conflict` (the group now has a task) or the move/create is refused
+  with `400 Bad Request` (the group no longer exists).
+- **Tasks carry their group's current name.** A task moved into a group
+  while that group is being renamed ends up with the new `groupName`; so
+  does a task edited (completed, retitled, …) during a rename.
+
+Group changes are applied one at a time, so a burst of them waits briefly
+rather than failing.
+
+### Repair on upgrade
+
+When this version first starts on a database written by an earlier one, it
+repairs, once, any data that already breaks those rules, before serving:
+
+- groups sharing a name: the earliest-created keeps the name, each later one
+  (in order of creation) gets " (2)", " (3)", … added — skipping a suffix
+  another group already has;
+- more than one default: the earliest-created of them stays default, the
+  others stop being default;
+- tasks whose group no longer exists move to the default group;
+- tasks showing an outdated `groupName` show their group's current name.
+
+Nothing else changes: tasks keep their group (except the ones above), title,
+completion, due date, priority, tags and note. On data that breaks no rule,
+and on every later start, the repair changes nothing.
 
 ### `POST /groups`
 
