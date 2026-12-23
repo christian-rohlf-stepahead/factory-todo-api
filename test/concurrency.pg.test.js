@@ -64,35 +64,41 @@ async function startApi(t) {
   return { pool, call };
 }
 
-test('AC1/AC2: of 20 simultaneous creates of one new group name, exactly one is created and 19 are refused with 400', async (t) => {
+test('AC1/AC2: of 20 simultaneous creates of one new group name, exactly one is created and 19 are refused with 400, in every round', async (t) => {
   const api = await startApi(t);
   if (!api) return;
-  const answers = await Promise.all(Array.from({ length: 20 }, () => api.call('POST', '/groups', { name: 'Garden' })));
-  const statuses = answers.map((a) => a.status).sort();
-  assert.equal(statuses.filter((s) => s === 201).length, 1);
-  assert.equal(statuses.filter((s) => s === 400).length, 19);
-  for (const refused of answers.filter((a) => a.status === 400)) {
-    assert.match(refused.body.error, /already exists/);
+  // Several rounds: one lucky round proved nothing in the last exam.
+  for (let round = 0; round < 5; round += 1) {
+    const name = `Garden ${round}`;
+    const answers = await Promise.all(Array.from({ length: 20 }, () => api.call('POST', '/groups', { name })));
+    const statuses = answers.map((a) => a.status).sort();
+    assert.equal(statuses.filter((s) => s === 201).length, 1);
+    assert.equal(statuses.filter((s) => s === 400).length, 19);
+    for (const refused of answers.filter((a) => a.status === 400)) {
+      assert.match(refused.body.error, /already exists/);
+    }
+    const { body: groups } = await api.call('GET', '/groups');
+    assert.equal(groups.filter((g) => g.name === name).length, 1);
   }
-  const { body: groups } = await api.call('GET', '/groups');
-  assert.equal(groups.filter((g) => g.name === 'Garden').length, 1);
 });
 
-test('AC3: two simultaneous renames of different groups to one name leave the name once, and one rename is refused with 400', async (t) => {
+test('AC3: two simultaneous renames of different groups to one name leave the name once, and one rename is refused with 400, in every round', async (t) => {
   const api = await startApi(t);
   if (!api) return;
-  const a = (await api.call('POST', '/groups', { name: 'Alpha' })).body;
-  const b = (await api.call('POST', '/groups', { name: 'Beta' })).body;
-  const answers = await Promise.all([
-    api.call('PATCH', `/groups/${a.id}`, { name: 'Shared' }),
-    api.call('PATCH', `/groups/${b.id}`, { name: 'Shared' }),
-  ]);
-  assert.deepEqual(answers.map((x) => x.status).sort(), [200, 400]);
-  const { body: groups } = await api.call('GET', '/groups');
-  assert.equal(groups.filter((g) => g.name === 'Shared').length, 1);
+  for (let round = 0; round < 6; round += 1) {
+    const a = (await api.call('POST', '/groups', { name: `Alpha ${round}` })).body;
+    const b = (await api.call('POST', '/groups', { name: `Beta ${round}` })).body;
+    const answers = await Promise.all([
+      api.call('PATCH', `/groups/${a.id}`, { name: `Shared ${round}` }),
+      api.call('PATCH', `/groups/${b.id}`, { name: `Shared ${round}` }),
+    ]);
+    assert.deepEqual(answers.map((x) => x.status).sort(), [200, 400]);
+    const { body: groups } = await api.call('GET', '/groups');
+    assert.equal(groups.filter((g) => g.name === `Shared ${round}`).length, 1);
+  }
 });
 
-test('AC4: making 5 groups default at once leaves exactly one default', async (t) => {
+test('AC4: making 5 groups default at once leaves exactly one default, and every request answers 200', async (t) => {
   const api = await startApi(t);
   if (!api) return;
   for (let round = 0; round < 5; round += 1) {
