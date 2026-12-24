@@ -62,7 +62,7 @@ test('lists all tasks with id, title, completion status and due date', async () 
   assert.equal(tasks.length, 2);
   assert.deepEqual(
     Object.keys(tasks[0]).sort(),
-    ['completed', 'due', 'groupId', 'groupName', 'id', 'note', 'priority', 'tags', 'title'],
+    ['color', 'completed', 'due', 'groupId', 'groupName', 'id', 'note', 'priority', 'tags', 'title'],
   );
 });
 
@@ -364,6 +364,7 @@ test('persists tasks to the JSON file so they survive a restart', async () => {
       note: '',
       groupId: task.groupId,
       groupName: task.groupName,
+      color: null,
     },
   ]);
 });

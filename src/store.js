@@ -97,6 +97,13 @@ export function isValidNote(value) {
   return typeof value === 'string' && value.length <= 500;
 }
 
+export const COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple'];
+
+// A todo's colour is one of COLORS, or null for no colour.
+export function isValidColor(value) {
+  return value === null || COLORS.includes(value);
+}
+
 function dedupeTags(tags) {
   return [...new Set(tags)];
 }
@@ -121,6 +128,7 @@ export class TaskStore {
         priority: 'normal',
         tags: [],
         note: '',
+        color: null,
         ...task,
       }));
     } catch (err) {
@@ -253,7 +261,7 @@ export class TaskStore {
     return tasks;
   }
 
-  async create(title, due = null, priority = 'normal', tags = [], note = '', groupId = undefined) {
+  async create(title, due = null, priority = 'normal', tags = [], note = '', groupId = undefined, color = null) {
     const group = this.#resolveGroup(groupId);
     const task = {
       id: randomUUID(),
@@ -265,6 +273,7 @@ export class TaskStore {
       note,
       groupId: group.id,
       groupName: group.name,
+      color,
     };
     this.tasks.push(task);
     await this.#save();
@@ -281,7 +290,7 @@ export class TaskStore {
     return this.update(id, { completed });
   }
 
-  async update(id, { completed, due, priority, tags, note, groupId } = {}) {
+  async update(id, { completed, due, priority, tags, note, groupId, color } = {}) {
     const task = this.#find(id);
     let resolvedGroup;
     if (groupId !== undefined) {
@@ -293,6 +302,7 @@ export class TaskStore {
     if (priority !== undefined) task.priority = priority;
     if (tags !== undefined) task.tags = dedupeTags(tags);
     if (note !== undefined) task.note = note;
+    if (color !== undefined) task.color = color;
     if (resolvedGroup) {
       task.groupId = resolvedGroup.id;
       task.groupName = resolvedGroup.name;

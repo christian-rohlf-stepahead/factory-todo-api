@@ -13,6 +13,8 @@ import {
   isValidTags,
   isValidSort,
   isValidNote,
+  isValidColor,
+  COLORS,
 } from './store.js';
 import { TaskStore as PgTaskStore } from './pgStore.js';
 import { ensureSchema } from './migrate.js';
@@ -25,6 +27,8 @@ function sendJson(res, status, body) {
   });
   res.end(data);
 }
+
+const COLOR_ERROR = `"color" must be one of ${COLORS.map((c) => `"${c}"`).join(', ')}, or null for no colour.`;
 
 async function readJsonBody(req) {
   const chunks = [];
@@ -156,8 +160,16 @@ export async function createServer({ dbPath, client } = {}) {
           }
           note = body.note;
         }
+        let color = null;
+        if ('color' in body) {
+          if (!isValidColor(body.color)) {
+            sendJson(res, 400, { error: COLOR_ERROR });
+            return;
+          }
+          color = body.color;
+        }
         const groupId = 'groupId' in body ? body.groupId : undefined;
-        const task = await store.create(title, due, priority, tags, note, groupId);
+        const task = await store.create(title, due, priority, tags, note, groupId, color);
         sendJson(res, 201, task);
         return;
       }
@@ -171,11 +183,12 @@ export async function createServer({ dbPath, client } = {}) {
         const hasTags = 'tags' in body;
         const hasNote = 'note' in body;
         const hasGroupId = 'groupId' in body;
+        const hasColor = 'color' in body;
 
-        if (!hasCompleted && !hasDue && !hasPriority && !hasTags && !hasNote && !hasGroupId) {
+        if (!hasCompleted && !hasDue && !hasPriority && !hasTags && !hasNote && !hasGroupId && !hasColor) {
           sendJson(res, 400, {
             error:
-              'At least one of "completed", "due", "priority", "tags", "note", or "groupId" must be provided.',
+              'At least one of "completed", "due", "priority", "tags", "note", "groupId", or "color" must be provided.',
           });
           return;
         }
@@ -199,6 +212,10 @@ export async function createServer({ dbPath, client } = {}) {
           sendJson(res, 400, { error: '"note" must be a string of at most 500 characters.' });
           return;
         }
+        if (hasColor && !isValidColor(body.color)) {
+          sendJson(res, 400, { error: COLOR_ERROR });
+          return;
+        }
         const patch = {};
         if (hasCompleted) patch.completed = body.completed;
         if (hasDue) patch.due = body.due;
@@ -206,6 +223,7 @@ export async function createServer({ dbPath, client } = {}) {
         if (hasTags) patch.tags = body.tags;
         if (hasNote) patch.note = body.note;
         if (hasGroupId) patch.groupId = body.groupId;
+        if (hasColor) patch.color = body.color;
         const task = await store.update(id, patch);
         sendJson(res, 200, task);
         return;
