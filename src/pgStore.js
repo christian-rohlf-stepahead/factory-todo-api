@@ -34,6 +34,7 @@ function toTask(row) {
   if ('note' in row) task.note = row.note ?? '';
   if ('group_id' in row) task.groupId = row.group_id ?? null;
   if ('group_name' in row) task.groupName = row.group_name ?? null;
+  if ('color' in row) task.color = row.color ?? null;
   return task;
 }
 
@@ -63,6 +64,7 @@ export class TaskStore {
     this.client = client;
     this.hasNote = false;
     this.hasGroupId = false;
+    this.hasColor = false;
   }
 
   // Runs `fn` inside one transaction on one connection. With a pg.Pool that
@@ -112,12 +114,19 @@ export class TaskStore {
     } catch {
       this.hasGroupId = false;
     }
+    try {
+      await this.client.query('SELECT color FROM tasks LIMIT 1');
+      this.hasColor = true;
+    } catch {
+      this.hasColor = false;
+    }
   }
 
   #columns() {
     let columns = BASE_COLUMNS;
     if (this.hasNote) columns += ', note';
     if (this.hasGroupId) columns += ', group_id, group_name';
+    if (this.hasColor) columns += ', color';
     return columns;
   }
 
@@ -168,7 +177,7 @@ export class TaskStore {
     return this.#findGroupForTask(conn, groupId);
   }
 
-  async create(title, due = null, priority = 'normal', tags = [], note = '', groupId = undefined) {
+  async create(title, due = null, priority = 'normal', tags = [], note = '', groupId = undefined, color = null) {
     const task = { id: randomUUID(), title, completed: false, due, priority, tags: dedupeTags(tags) };
 
     const columns = ['id', 'title', 'completed', 'due', 'priority', 'tags'];
@@ -178,6 +187,11 @@ export class TaskStore {
       task.note = note;
       columns.push('note');
       values.push(note);
+    }
+    if (this.hasColor) {
+      task.color = color;
+      columns.push('color');
+      values.push(color);
     }
     const insert = async (conn) => {
       if (this.hasGroupId) {
@@ -215,7 +229,7 @@ export class TaskStore {
     return this.update(id, { completed });
   }
 
-  async update(id, { completed, due, priority, tags, note, groupId } = {}) {
+  async update(id, { completed, due, priority, tags, note, groupId, color } = {}) {
     const task = await this.#find(id);
     const moving = groupId !== undefined && this.hasGroupId;
 
@@ -224,12 +238,17 @@ export class TaskStore {
     if (priority !== undefined) task.priority = priority;
     if (tags !== undefined) task.tags = dedupeTags(tags);
     if (note !== undefined && this.hasNote) task.note = note;
+    if (color !== undefined && this.hasColor) task.color = color;
 
     const columns = ['title', 'completed', 'due', 'priority', 'tags'];
     const values = [task.id, task.title, task.completed, task.due, task.priority, task.tags];
     if (this.hasNote) {
       columns.push('note');
       values.push(task.note);
+    }
+    if (this.hasColor) {
+      columns.push('color');
+      values.push(task.color);
     }
 
     // The group columns are only written when the todo moves, and then from

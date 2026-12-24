@@ -102,6 +102,8 @@ export async function ensureSchema(client) {
   await client.query(`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS note TEXT NOT NULL DEFAULT ''`);
   await client.query(`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_id TEXT`);
   await client.query(`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS group_name TEXT`);
+  // A todo's colour: null (no colour) for every todo until someone picks one.
+  await client.query(`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS color TEXT`);
 
   await inTransaction(client, async (conn) => {
     // Keeps a second starting instance, and the previous version still

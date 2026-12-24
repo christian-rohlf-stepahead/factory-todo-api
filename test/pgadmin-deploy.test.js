@@ -404,7 +404,7 @@ test('AC8: every existing todo-api endpoint keeps its documented request/respons
     const task = created.json();
     assert.deepEqual(
       Object.keys(task).sort(),
-      ['completed', 'due', 'groupId', 'groupName', 'id', 'note', 'priority', 'tags', 'title'],
+      ['color', 'completed', 'due', 'groupId', 'groupName', 'id', 'note', 'priority', 'tags', 'title'],
       'POST /tasks must still return a task with exactly its documented fields',
     );
     assert.equal(task.completed, false);

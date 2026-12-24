@@ -68,7 +68,7 @@ Postgres is not installed or when run as root.
 All request and response bodies are JSON. A task has the shape:
 
 ```json
-{ "id": "...", "title": "...", "completed": false, "due": null, "priority": "normal", "tags": [], "note": "", "groupId": "...", "groupName": "General" }
+{ "id": "...", "title": "...", "completed": false, "due": null, "priority": "normal", "tags": [], "note": "", "groupId": "...", "groupName": "General", "color": null }
 ```
 
 `due` is an optional due date as an ISO `YYYY-MM-DD` string, or `null` if none
@@ -91,22 +91,34 @@ current name, denormalized onto the task so a client never has to resolve it
 with a separate `GET /groups` call; it is kept in sync whenever the group is
 renamed.
 
+`color` is the task's optional colour: one of `"red"`, `"orange"`,
+`"yellow"`, `"green"`, `"blue"` or `"purple"`, or `null` for no colour.
+It defaults to `null`: a task has no colour until one is given, and every
+task created before colours existed has `null`. Set it on creation or with
+`PATCH`, and clear it by sending `"color": null`. Any other value (another
+name, a hex code, a different case, a non-string) is refused with
+`400 Bad Request` and an error naming the accepted values. The colour carries
+no meaning for the API: it does not affect ordering or filtering, and it is
+not part of the CSV export.
+
 ### `POST /tasks`
 
 Create a task.
 
-Request body: `{ "title": "Buy milk", "due": "2026-11-01", "priority": "high", "tags": ["home"], "note": "Ask Sam about the delivery window.", "groupId": "..." }`
-(`due`, `priority`, `tags`, `note`, and `groupId` are all optional; omit
+Request body: `{ "title": "Buy milk", "due": "2026-11-01", "priority": "high", "tags": ["home"], "note": "Ask Sam about the delivery window.", "groupId": "...", "color": "blue" }`
+(`due`, `priority`, `tags`, `note`, `groupId`, and `color` are all optional; omit
 `due` to leave the task with no due date, omit `priority` to default it to
 `"normal"`, omit `tags` to default it to `[]`, omit `note` to default it to
 `""`, and omit `groupId` — or send it as `null` — to assign the task to the
-current default group)
+current default group, and omit `color` — or send it as `null` — to leave the
+task without a colour)
 
 Response: `201 Created` with the new task, including its generated `id`, or
 `400 Bad Request` if `due` is present and isn't a valid `YYYY-MM-DD` date, if
 `priority` is present and isn't `"low"`, `"normal"`, or `"high"`, if `tags`
 is present and isn't an array of lowercase-letter strings, if `note` is
-present and is longer than 500 characters, or if `groupId` is present and
+present and is longer than 500 characters, if `color` is present and isn't
+one of the six colour names or `null`, or if `groupId` is present and
 doesn't match an existing group.
 
 ### `GET /tasks`
@@ -151,23 +163,25 @@ quoted and escaped per CSV rules (RFC 4180).
 ### `PATCH /tasks/:id`
 
 Update a task's `completed` status, `due` date, `priority`, `tags`, `note`,
-`groupId`, or any combination of the six.
+`groupId`, `color`, or any combination of the seven.
 
 Request body: `{ "completed": true }` and/or `{ "due": "2026-11-01" }`
 and/or `{ "priority": "high" }` and/or `{ "tags": ["home"] }` and/or
 `{ "note": "Ask Sam about the delivery window." }` and/or
-`{ "groupId": "..." }` (send `due: null` to clear a due date; sending `tags`
+`{ "groupId": "..." }` and/or `{ "color": "green" }` (send `due: null` to clear a due date; sending `tags`
 replaces the task's whole tag list, it does not merge with the existing one;
 send `note: ""` to clear the note; `groupId` moves the task to another
-existing group; at least one of `completed`, `due`, `priority`, `tags`,
-`note`, or `groupId` must be present)
+existing group; send `color: null` to clear the colour; at least one of
+`completed`, `due`, `priority`, `tags`, `note`, `groupId`, or `color` must be
+present)
 
 Response: `200 OK` with the updated task, `400 Bad Request` if `due` is
 present, non-null, and not a valid `YYYY-MM-DD` date, if `priority` is
 present and isn't `"low"`, `"normal"`, or `"high"`, if `tags` is present and
 isn't an array of lowercase-letter strings, if `note` is present and is
-longer than 500 characters, if `groupId` is present and doesn't match an
-existing group, or `404 Not Found` if `:id` doesn't exist.
+longer than 500 characters, if `color` is present and isn't one of the six
+colour names or `null` (the task is then left unchanged), if `groupId` is
+present and doesn't match an existing group, or `404 Not Found` if `:id` doesn't exist.
 
 ### `DELETE /tasks/:id`
 

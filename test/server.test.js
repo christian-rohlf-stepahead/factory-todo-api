@@ -82,7 +82,7 @@ test('GET /tasks lists all tasks with id, title, status and due date', async (t)
   assert.equal(body.length, 1);
   assert.deepEqual(
     Object.keys(body[0]).sort(),
-    ['completed', 'due', 'groupId', 'groupName', 'id', 'note', 'priority', 'tags', 'title'],
+    ['color', 'completed', 'due', 'groupId', 'groupName', 'id', 'note', 'priority', 'tags', 'title'],
   );
   assert.equal(body[0].due, null);
   assert.equal(body[0].priority, 'normal');
@@ -1002,6 +1002,7 @@ test('tasks survive a server restart against the same JSON file', async (t) => {
         note: '',
         groupId: created.groupId,
         groupName: created.groupName,
+        color: null,
       },
     ]);
   } finally {
